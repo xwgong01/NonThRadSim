@@ -73,3 +73,7 @@ def sample_photons(photon, n_particles, seed=None):
         "mu": mu,
         "dead": np.zeros(n_particles, dtype=bool),
     }
+
+# mu is cosθ of position and direction
+# r is homogenous shell sampling then times qr weight
+# log(E) homogenous sampling then weighted q_E 
