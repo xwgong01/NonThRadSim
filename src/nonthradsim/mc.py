@@ -1,5 +1,6 @@
 import numpy as np
 from joblib import Parallel, delayed
+from tqdm.auto import tqdm
 
 import nonthradsim.Constants as C
 from .sampling import sample_photons
@@ -161,8 +162,17 @@ def _sample_collision(particle, cell, energy, direction, rng):
     return real, gamma[real], electron_beta[real]
 
 
-def propagate_batch(grid, particle, packets, seed=None, max_steps=100000):
-    """Propagate a user-supplied batch of spherical MC photons."""
+def propagate_batch(
+    grid, particle, packets, seed=None, max_steps=100000, progress=False
+):
+    """Propagate a user-supplied batch of spherical MC photons.
+
+    Parameters
+    ----------
+    progress : bool, optional
+        Show a tqdm progress bar from zero to ``max_steps``. Disabled by
+        default so library calls remain quiet.
+    """
     rng = np.random.default_rng(seed + 1 if seed is not None else None)
     position = packets["position"]
     direction = packets["direction"]
@@ -180,9 +190,17 @@ def propagate_batch(grid, particle, packets, seed=None, max_steps=100000):
     electron_density = np.maximum((particle.value * dgm).sum(-1), 0)
     eps = max(grid.dx * 1e-10, 1e-30)
 
+    progress_bar = tqdm(
+        total=max_steps,
+        desc="MC propagation",
+        disable=not progress,
+    )
     for _ in range(max_steps):
         active = np.flatnonzero(~dead)
         if active.size == 0:
+            if progress:
+                progress_bar.update(max_steps - progress_bar.n)
+                progress_bar.set_postfix_str("all packets inactive")
             break
 
         pos = position[active]
@@ -222,6 +240,9 @@ def propagate_batch(grid, particle, packets, seed=None, max_steps=100000):
         position[active[~can_scatter & ~escaped]] += (
             direc[~can_scatter & ~escaped] * (eps / 2)
         )
+        progress_bar.update(1)
+
+    progress_bar.close()
 
     if not np.all(dead):
         killed_flag[~dead] = True
@@ -252,24 +273,59 @@ def propagate_batch(grid, particle, packets, seed=None, max_steps=100000):
     }
 
 
-def run_mc_batch(grid, particle, photon, n_particles, seed=None, max_steps=100000):
+def run_mc_batch(
+    grid,
+    particle,
+    photon,
+    n_particles,
+    seed=None,
+    max_steps=100000,
+    progress=False,
+):
     """Sample and propagate one vectorized batch of spherical MC photons."""
     packets = sample_photons(photon, n_particles, seed=seed)
-    return propagate_batch(grid, particle, packets, seed=seed, max_steps=max_steps)
+    return propagate_batch(
+        grid,
+        particle,
+        packets,
+        seed=seed,
+        max_steps=max_steps,
+        progress=progress,
+    )
 
 
 def _run_batch(args):
     return run_mc_batch(*args)
 
 
-def run_mc(grid, particle, photon, n_particles, batch_size, n_jobs=1, seed=None, max_steps=100000):
+def run_mc(
+    grid,
+    particle,
+    photon,
+    n_particles,
+    batch_size,
+    n_jobs=1,
+    seed=None,
+    max_steps=100000,
+    progress=False,
+):
     """Run batches and combine the escaped photon packets."""
     n_batch = int(np.ceil(n_particles / batch_size))
     seeds = np.random.SeedSequence(seed).spawn(n_batch)
     args = []
     for i in range(n_batch):
         count = min(batch_size, n_particles - i * batch_size)
-        args.append((grid, particle, photon, count, int(seeds[i].generate_state(1)[0]), max_steps))
+        args.append(
+            (
+                grid,
+                particle,
+                photon,
+                count,
+                int(seeds[i].generate_state(1)[0]),
+                max_steps,
+                progress and n_jobs == 1,
+            )
+        )
 
     if n_jobs == 1:
         results = [_run_batch(item) for item in args]
