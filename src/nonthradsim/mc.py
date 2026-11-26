@@ -172,6 +172,8 @@ def propagate_batch(grid, particle, packets, seed=None, max_steps=100000):
     n_particles = energy.size
     n_scatter = np.zeros(n_particles, dtype=int)
     scatter_radius = []
+    escaped_flag = np.zeros(n_particles, dtype=bool)
+    killed_flag = np.zeros(n_particles, dtype=bool)
     tau = rng.exponential(1, n_particles)
 
     dgm = np.gradient(particle.gm)
@@ -197,6 +199,7 @@ def propagate_batch(grid, particle, packets, seed=None, max_steps=100000):
 
         escaped = (~can_scatter) & hit_high & (cell == grid.n_mesh - 1)
         dead[active[escaped]] = True
+        escaped_flag[active[escaped]] = True
 
         crossing = (~can_scatter) & ~escaped
         tau[active[crossing]] = tau[active[crossing]]
@@ -221,10 +224,11 @@ def propagate_batch(grid, particle, packets, seed=None, max_steps=100000):
         )
 
     if not np.all(dead):
-        raise RuntimeError("MC batch reached max_steps before all photons escaped")
+        killed_flag[~dead] = True
+        dead[~dead] = True
 
-    escaped_position = position[dead]
-    escaped_direction = direction[dead]
+    escaped_position = position[escaped_flag]
+    escaped_direction = direction[escaped_flag]
     escaped_radius = np.linalg.norm(escaped_position, axis=1)
     mu = np.sum(escaped_position * escaped_direction, axis=1) / np.maximum(escaped_radius, 1e-300)
     if scatter_radius:
@@ -232,13 +236,19 @@ def propagate_batch(grid, particle, packets, seed=None, max_steps=100000):
     else:
         scatter_radius = np.empty(0)
     return {
-        "energy": energy[dead],
+        "energy": energy[escaped_flag],
         "mu": mu,
-        "weight": weight[dead],
-        "n_scatter": n_scatter[dead],
+        "weight": weight[escaped_flag],
+        "n_scatter": n_scatter[escaped_flag],
         "scatter_radius": scatter_radius,
         "position": escaped_position,
         "direction": escaped_direction,
+        "n_injected": n_particles,
+        "n_escaped": int(escaped_flag.sum()),
+        "n_killed": int(killed_flag.sum()),
+        "weight_injected": float(weight.sum()),
+        "weight_escaped": float(weight[escaped_flag].sum()),
+        "weight_killed": float(weight[killed_flag].sum()),
     }
 
 
@@ -266,7 +276,34 @@ def run_mc(grid, particle, photon, n_particles, batch_size, n_jobs=1, seed=None,
     else:
         results = Parallel(n_jobs=n_jobs)(delayed(_run_batch)(item) for item in args)
 
-    return {
-        key: np.concatenate([result[key] for result in results])
-        for key in results[0]
+    packet_keys = {
+        "energy",
+        "mu",
+        "weight",
+        "n_scatter",
+        "scatter_radius",
+        "position",
+        "direction",
     }
+    combined = {
+        key: np.concatenate([result[key] for result in results])
+        for key in packet_keys
+    }
+    for key in (
+        "n_injected",
+        "n_escaped",
+        "n_killed",
+        "weight_injected",
+        "weight_escaped",
+        "weight_killed",
+    ):
+        combined[key] = sum(result[key] for result in results)
+    combined["packet_escape_fraction"] = (
+        combined["n_escaped"] / combined["n_injected"]
+        if combined["n_injected"] > 0 else 0.0
+    )
+    combined["weighted_escape_fraction"] = (
+        combined["weight_escaped"] / combined["weight_injected"]
+        if combined["weight_injected"] > 0 else 0.0
+    )
+    return combined
