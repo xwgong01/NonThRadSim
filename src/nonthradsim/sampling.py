@@ -37,7 +37,7 @@ def sample_photons(photon, n_particles, seed=None):
     if total_number <= 0:
         raise ValueError("The photon field has no positive photons")
 
-    shell_cdf = np.cumsum(shell_number) / total_number
+    shell_cdf = np.cumsum(shell_number) / total_number,
     shell_cdf[-1] = 1.0
     shell = np.searchsorted(shell_cdf, rng.random(n_particles), side="right")
     shell = np.minimum(shell, grid.n_mesh - 1)

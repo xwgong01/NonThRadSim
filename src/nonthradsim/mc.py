@@ -54,21 +54,33 @@ def _cell_boundary(position, direction, cell, edges, eps):
 
 def _kn_angle(epsilon, rng):
     """Sample the Klein-Nishina scattering angle in the electron frame."""
+    epsilon = np.asarray(epsilon, dtype=float)
     size = epsilon.size
     mu = np.empty(size)
     epsilon_out = np.empty(size)
     pending = np.arange(size)
 
     while pending.size:
-        candidate_mu = rng.uniform(-1, 1, pending.size)
-        candidate_out = epsilon[pending] / (
-            1 + epsilon[pending] * (1 - candidate_mu)
+        e = epsilon[pending]
+        # Sample from the energy-dependent proposal g(mu) ∝ q
+        u = rng.random(pending.size)
+        t = np.expm1(u * np.log1p(2 * e))
+
+        delta = np.divide(t, e, out=2 * u, where=e > 0)
+        candidate_mu = np.clip(1 - delta, -1, 1)
+
+        # Compton energy ratio and outgoing energy
+        ratio = 1 / (1 + t)
+        candidate_out = e * ratio
+
+        # Modified rejection probability
+        acceptance = 0.5 * (
+            1 + ratio**2
+            - ratio * (1 - candidate_mu**2)
         )
-        ratio = candidate_out / epsilon[pending]
-        kernel = ratio**2 * (
-            1 / ratio + ratio - (1 - candidate_mu**2)
-        )
-        accepted = rng.random(pending.size) < kernel / 2
+
+        accepted = rng.random(pending.size) < acceptance
+
         accepted_index = pending[accepted]
         mu[accepted_index] = candidate_mu[accepted]
         epsilon_out[accepted_index] = candidate_out[accepted]

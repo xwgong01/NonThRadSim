@@ -36,7 +36,7 @@ def synchrotron(photon, particle, magnetic_field, Fx):
         nuc = 3 / (4 * np.pi) * gm[i] ** 2 * C.q * B / C.me / C.c
         x = nu[None, :] / nuc[..., None]
         fx = np.interp(x.ravel(), Fx[0], Fx[1]).reshape(x.shape)
-        power = 3**0.5 * C.q**3 * B[..., None] / (2 * C.me * C.c**2) * fx
+        power = (2/3) * np.sqrt(3) * C.q**3 * B[..., None]/ (C.me * C.c**2) * fx
         syn_spec += power / C.h / E_ph[None, :] * particle.value[..., i, None] * dgm[i]
 
     photon.value += syn_spec
