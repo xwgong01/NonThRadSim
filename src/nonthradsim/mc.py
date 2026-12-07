@@ -194,6 +194,9 @@ def propagate_batch(
     n_particles = energy.size
     n_scatter = np.zeros(n_particles, dtype=int)
     scatter_radius = []
+    scatter_free_path = []
+    scatter_energy = []
+    path_since_scatter = np.zeros(n_particles)
     escaped_flag = np.zeros(n_particles, dtype=bool)
     killed_flag = np.zeros(n_particles, dtype=bool)
     tau = rng.exponential(1, n_particles)
@@ -225,6 +228,7 @@ def propagate_batch(
         can_scatter = (alpha > 0) & (tau[active] <= alpha * distance)
         step = np.where(can_scatter, tau[active] / np.maximum(alpha, 1e-300), distance)
         position[active] += direc * step[:, None]
+        path_since_scatter[active] += step
         tau[active] -= alpha * step
 
         escaped = (~can_scatter) & hit_high & (cell == grid.n_mesh - 1)
@@ -241,12 +245,17 @@ def propagate_batch(
             real_index = collision_index[real]
             if real_index.size:
                 scatter_radius.append(np.linalg.norm(position[real_index], axis=1))
+                previous_scatter = n_scatter[real_index] > 0
+                if np.any(previous_scatter):
+                    scatter_free_path.append(path_since_scatter[real_index][previous_scatter])
+                    scatter_energy.append(energy[real_index][previous_scatter])
                 new_energy, new_direction = _scatter_kn(
                     energy[real_index], direction[real_index], gamma, electron_beta, rng
                 )
                 energy[real_index] = new_energy
                 direction[real_index] = new_direction
                 n_scatter[real_index] += 1
+                path_since_scatter[real_index] = 0
             tau[collision_index] = rng.exponential(1, collision_index.size)
 
         position[active[~can_scatter & ~escaped]] += (
@@ -268,12 +277,20 @@ def propagate_batch(
         scatter_radius = np.concatenate(scatter_radius)
     else:
         scatter_radius = np.empty(0)
+    if scatter_free_path:
+        scatter_free_path = np.concatenate(scatter_free_path)
+        scatter_energy = np.concatenate(scatter_energy)
+    else:
+        scatter_free_path = np.empty(0)
+        scatter_energy = np.empty(0)
     return {
         "energy": energy[escaped_flag],
         "mu": mu,
         "weight": weight[escaped_flag],
         "n_scatter": n_scatter[escaped_flag],
         "scatter_radius": scatter_radius,
+        "scatter_free_path": scatter_free_path,
+        "scatter_energy": scatter_energy,
         "position": escaped_position,
         "direction": escaped_direction,
         "n_injected": n_particles,
@@ -350,6 +367,8 @@ def run_mc(
         "weight",
         "n_scatter",
         "scatter_radius",
+        "scatter_free_path",
+        "scatter_energy",
         "position",
         "direction",
     }

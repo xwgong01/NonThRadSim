@@ -4,7 +4,7 @@ from nonthradsim.distributions import Powerlaw
 from nonthradsim.grid import Grid
 from nonthradsim.mc import propagate_batch, run_mc
 from nonthradsim.particle import Particle, Photon
-from nonthradsim.sampling import sample_manual_photons
+from nonthradsim.sampling import sample_manual_photons, sample_photons
 from nonthradsim.synchrotron import F, synchrotron
 
 
@@ -33,6 +33,18 @@ def test_mc_packets_escape():
     assert np.all(escaped["mu"] >= -1)
     assert np.all(escaped["mu"] <= 1)
     assert np.all(escaped["weight"] > 0)
+
+
+def test_photon_sampling_trims_insignificant_energy_tails():
+    grid = Grid(1, 1.0, 4)
+    photon = Photon(grid, 1e-12, 1e-4, 16)
+    photon.value[:, :4] = 1
+    photon.value[:, 4:] = 1e-12
+
+    packets = sample_photons(photon, 1000, seed=3)
+
+    assert packets["energy"].min() >= photon.E[0]
+    assert packets["energy"].max() <= photon.E[3]
 
 
 def test_manual_packets_propagate():
